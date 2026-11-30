@@ -65,6 +65,14 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
     def failedCallbackSucceeds(): Unit =
       when(mockCallbackSender.sendFailedCallback(any[TransmissionRequestEnvelope], any[String])(using any[HeaderCarrier]))
         .thenReturn(Future.successful(()))
+
+    def successfulCallbackFails(error: Throwable): Unit =
+      when(mockCallbackSender.sendSuccessfulCallback(any[TransmissionRequestEnvelope])(using any[HeaderCarrier]))
+        .thenReturn(Future.failed(error))
+
+    def failedCallbackFails(error: Throwable): Unit =
+      when(mockCallbackSender.sendFailedCallback(any[TransmissionRequestEnvelope], any[String])(using any[HeaderCarrier]))
+        .thenReturn(Future.failed(error))
   }
 
   "TransmissionRequestProcessingJob" should {
@@ -99,6 +107,20 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
 
       await(job.process(envelope, nextRetryTime = inFuture.plusSeconds(60), timeToGiveUp = inFuture)).shouldBe(ProcessingFailedDoNotRetry("server error"))
       verify(mockCallbackSender).sendFailedCallback(eqTo(envelope), eqTo("server error"))(using any[HeaderCarrier])
+    }
+
+    "return ProcessingFailed when MDG accepts the request but the success notification fails" in new SetUp {
+      mdgReturns(MdgRequestSuccessful)
+      successfulCallbackFails(RuntimeException("notification down"))
+
+      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailed("Notification failed: notification down"))
+    }
+
+    "return ProcessingFailed when MDG returns a fatal error but the failure notification fails" in new SetUp {
+      mdgReturns(MdgRequestFatalError("bad request"))
+      failedCallbackFails(RuntimeException("notification down"))
+
+      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailed("Notification failed: notification down"))
     }
 
     "return ProcessingFailedDoNotRetry without calling MDG when the delivery window has already expired" in new SetUp {

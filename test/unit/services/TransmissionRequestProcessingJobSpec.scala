@@ -16,7 +16,7 @@
 
 package unit.services
 
-import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.{any, eq => eqTo}
 import org.mockito.Mockito.*
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
@@ -75,7 +75,7 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
 
       await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingSuccessful)
       verify(mockMdgConnector).requestTransmission(any[TransmissionRequest])(using any[HeaderCarrier])
-      verify(mockCallbackSender).sendSuccessfulCallback(envelope)(using any[HeaderCarrier])
+      verify(mockCallbackSender).sendSuccessfulCallback(eqTo(envelope))(using any[HeaderCarrier])
     }
 
     "return ProcessingFailedDoNotRetry when MDG returns a fatal error" in new SetUp {
@@ -83,13 +83,14 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
       failedCallbackSucceeds()
 
       await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailedDoNotRetry("bad request"))
-      verify(mockCallbackSender).sendFailedCallback(envelope, "bad request")(using any[HeaderCarrier])
+      verify(mockCallbackSender).sendFailedCallback(eqTo(envelope), eqTo("bad request"))(using any[HeaderCarrier])
     }
 
     "return ProcessingFailed when MDG returns a retryable error and next retry is before the give up time" in new SetUp {
       mdgReturns(MdgRequestError("server error"))
 
       await(job.process(envelope, nextRetryTime = now.plusSeconds(60), timeToGiveUp = inFuture)).shouldBe(ProcessingFailed("server error"))
+      verifyNoInteractions(mockCallbackSender)
     }
 
     "return ProcessingFailedDoNotRetry when MDG returns a retryable error and next retry is after the give up time" in new SetUp {
@@ -97,13 +98,13 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
       failedCallbackSucceeds()
 
       await(job.process(envelope, nextRetryTime = inFuture.plusSeconds(60), timeToGiveUp = inFuture)).shouldBe(ProcessingFailedDoNotRetry("server error"))
-      verify(mockCallbackSender).sendFailedCallback(envelope, "server error")(using any[HeaderCarrier])
+      verify(mockCallbackSender).sendFailedCallback(eqTo(envelope), eqTo("server error"))(using any[HeaderCarrier])
     }
 
     "return ProcessingFailedDoNotRetry without calling MDG when the delivery window has already expired" in new SetUp {
       await(job.process(envelope, nextRetryTime = now.plusSeconds(60), timeToGiveUp = inPast))
         .shouldBe(ProcessingFailedDoNotRetry(s"Delivery window expired at [$inPast]"))
-      verifyNoInteractions(mockMdgConnector)
+      verifyNoInteractions(mockMdgConnector, mockCallbackSender)
     }
   }
 }

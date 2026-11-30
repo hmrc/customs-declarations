@@ -18,7 +18,7 @@ package uk.gov.hmrc.customs.declaration.services
 
 import play.api.Logger
 import uk.gov.hmrc.customs.declaration.connectors.dec64.{MdgConnector, MdgRequestError, MdgRequestFatalError, MdgRequestSuccessful}
-import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionRequestEnvelope}
+import uk.gov.hmrc.customs.declaration.model.transmission.TransmissionRequestEnvelope
 import uk.gov.hmrc.customs.declaration.services.queue._
 import uk.gov.hmrc.http.HeaderCarrier
 
@@ -41,12 +41,12 @@ class TransmissionRequestProcessingJob @Inject()(
     given HeaderCarrier = HeaderCarrier()
     val now = clock.instant()
 
-    for
-      result <- mdgConnector.requestTransmission(item.request)
-    yield
-      logIfDeliveryWindowHasExpired(item, now, timeToGiveUp, result.error)
-
-      result match
+    if (now.isAfter(timeToGiveUp)) {
+      val error = s"Delivery window expired at [$timeToGiveUp]"
+      logDeliveryWindowExpired(item, timeToGiveUp)
+      Future.successful(ProcessingFailedDoNotRetry(error))
+    } else
+      mdgConnector.requestTransmission(item.request).map {
         case MdgRequestSuccessful =>
           ProcessingSuccessful
         case MdgRequestFatalError(error) =>
@@ -56,24 +56,16 @@ class TransmissionRequestProcessingJob @Inject()(
             ProcessingFailed(error)
           else
             ProcessingFailedDoNotRetry(error)
+      }
   }
 
-  private def logIfDeliveryWindowHasExpired(
+  private def logDeliveryWindowExpired(
     envelope    : TransmissionRequestEnvelope,
-    now         : Instant,
-    timeToGiveUp: Instant,
-    error       : Option[String]
+    timeToGiveUp: Instant
   ): Unit =
-    if (now.isAfter(timeToGiveUp)) {
-      val newFailedDeliveryAttempt: Option[FailedDeliveryAttempt] =
-        error.map(e => FailedDeliveryAttempt(now, e))
-
-      val updatedDeliveryAttempts: Seq[FailedDeliveryAttempt] = envelope.deliveryAttempts ++ newFailedDeliveryAttempt
-
-      logger.warn(
-        s"""Failed to deliver notification within delivery window for file reference: [${envelope.request.file.reference}] before [$timeToGiveUp].
-           | Failed delivery attempts were: [${updatedDeliveryAttempts.mkString(",")}].
-           | """.stripMargin
-      )
-    }
+    logger.warn(
+      s"""Delivery window expired for file reference: [${envelope.request.file.reference}] at [$timeToGiveUp]; not sending to MDG.
+         | Previous failed delivery attempts were: [${envelope.deliveryAttempts.mkString(",")}].
+         | """.stripMargin
+    )
 }

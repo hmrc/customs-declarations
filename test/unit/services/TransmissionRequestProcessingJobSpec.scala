@@ -85,16 +85,10 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
       await(job.process(envelope, nextRetryTime = inFuture.plusSeconds(60), timeToGiveUp = inFuture)) shouldBe ProcessingFailedDoNotRetry("server error")
     }
 
-    "return ProcessingFailedDoNotRetry when the delivery window has already expired" in new SetUp {
-      mdgReturns(MdgRequestError("server error"))
-
-      await(job.process(envelope, nextRetryTime = now.plusSeconds(60), timeToGiveUp = inPast)) shouldBe ProcessingFailedDoNotRetry("server error")
-    }
-
-    "still return ProcessingSuccessful when delivered after the delivery window has expired" in new SetUp {
-      mdgReturns(MdgRequestSuccessful)
-
-      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inPast)) shouldBe ProcessingSuccessful
+    "return ProcessingFailedDoNotRetry without calling MDG when the delivery window has already expired" in new SetUp {
+      await(job.process(envelope, nextRetryTime = now.plusSeconds(60), timeToGiveUp = inPast)) shouldBe
+        ProcessingFailedDoNotRetry(s"Delivery window expired at [$inPast]")
+      verifyNoInteractions(mockMdgConnector)
     }
   }
 }

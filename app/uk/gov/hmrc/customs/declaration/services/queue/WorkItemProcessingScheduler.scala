@@ -16,13 +16,12 @@
 
 package uk.gov.hmrc.customs.declaration.services.queue
 
-import org.apache.pekko.actor.{Actor, ActorRef, ActorSystem, PoisonPill, Props}
+import org.apache.pekko.actor.{Actor, ActorRef, ActorSystem, Cancellable, PoisonPill, Props}
 import org.apache.pekko.event.Logging
 import play.api.inject.ApplicationLifecycle
 import uk.gov.hmrc.customs.declaration.config.ServiceConfiguration
 import uk.gov.hmrc.customs.declaration.services.DeclarationsConfigService
 
-import java.util.concurrent.{Executors, TimeUnit}
 import javax.inject.Inject
 import scala.concurrent.Future
 import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
@@ -70,16 +69,15 @@ class WorkItemProcessingScheduler @Inject()(
     else
       None
 
-  pollingActorOpt.foreach { pollingActor =>
-    Executors.newScheduledThreadPool(1).schedule(
-      new Runnable { override def run(): Unit = pollingActor ! Poll },
-      pollingInterval.toMillis,
-      TimeUnit.MILLISECONDS
-    )
-  }
+  private val initialPoll: Option[Cancellable] =
+    pollingActorOpt.map { pollingActor =>
+      actorSystem.scheduler.scheduleOnce(pollingInterval, pollingActor, Poll)(actorSystem.dispatcher)
+    }
 
-  private def shutDown(): Unit =
+  private def shutDown(): Unit = {
+    initialPoll.foreach(_.cancel())
     pollingActorOpt.foreach(_ ! PoisonPill)
+  }
 
   applicationLifecycle.addStopHook { () =>
     shutDown()

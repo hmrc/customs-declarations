@@ -19,7 +19,7 @@ package uk.gov.hmrc.customs.declaration.services
 import play.api.Logger
 import uk.gov.hmrc.customs.declaration.connectors.dec64.{MdgConnector, MdgRequestError, MdgRequestFatalError, MdgRequestSuccessful}
 import uk.gov.hmrc.customs.declaration.model.transmission.TransmissionRequestEnvelope
-import uk.gov.hmrc.customs.declaration.services.queue._
+import uk.gov.hmrc.customs.declaration.services.queue.*
 import uk.gov.hmrc.http.HeaderCarrier
 
 import java.time.{Clock, Instant}
@@ -27,9 +27,12 @@ import javax.inject.Inject
 import scala.concurrent.{ExecutionContext, Future}
 
 class TransmissionRequestProcessingJob @Inject()(
-  mdgConnector: MdgConnector,
-  clock       : Clock
-)(using ExecutionContext) extends QueueJob {
+  mdgConnector  : MdgConnector,
+  callbackSender: CallbackSender,
+  clock         : Clock
+)(using
+  ExecutionContext
+) extends QueueJob {
 
   private val logger = Logger(getClass)
 
@@ -46,18 +49,35 @@ class TransmissionRequestProcessingJob @Inject()(
       logDeliveryWindowExpired(item, timeToGiveUp)
       Future.successful(ProcessingFailedDoNotRetry(error))
     } else
-      mdgConnector.requestTransmission(item.request).map {
+      mdgConnector.requestTransmission(item.request).flatMap {
         case MdgRequestSuccessful =>
-          ProcessingSuccessful
+          sendSuccessfulCallbackAndComplete(item)
+
         case MdgRequestFatalError(error) =>
-          ProcessingFailedDoNotRetry(error)
+          sendFailedCallbackAndGiveUp(item, error)
+
         case MdgRequestError(error) =>
           if (nextRetryTime.isBefore(timeToGiveUp))
-            ProcessingFailed(error)
+            Future.successful(ProcessingFailed(error))
           else
-            ProcessingFailedDoNotRetry(error)
+            sendFailedCallbackAndGiveUp(item, error)
       }
   }
+
+  private def sendSuccessfulCallbackAndComplete(
+    item: TransmissionRequestEnvelope
+  )(using HeaderCarrier): Future[ProcessingResult] =
+    callbackSender.sendSuccessfulCallback(item)
+      .map(_ => ProcessingSuccessful)
+      .recover { case e => ProcessingFailed(s"Notification failed: ${e.getMessage}") }
+
+  private def sendFailedCallbackAndGiveUp(
+    item : TransmissionRequestEnvelope,
+    error: String
+  )(using HeaderCarrier): Future[ProcessingResult] =
+    callbackSender.sendFailedCallback(item, error)
+      .map(_ => ProcessingFailedDoNotRetry(error))
+      .recover { case e => ProcessingFailed(s"Notification failed: ${e.getMessage}") }
 
   private def logDeliveryWindowExpired(
     envelope    : TransmissionRequestEnvelope,
@@ -65,7 +85,6 @@ class TransmissionRequestProcessingJob @Inject()(
   ): Unit =
     logger.warn(
       s"""Delivery window expired for file reference: [${envelope.request.file.reference}] at [$timeToGiveUp]; not sending to MDG.
-         | Previous failed delivery attempts were: [${envelope.deliveryAttempts.mkString(",")}].
-         | """.stripMargin
+         | Previous failed delivery attempts were: [${envelope.deliveryAttempts.mkString(",")}].""".stripMargin
     )
 }

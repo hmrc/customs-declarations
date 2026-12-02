@@ -23,13 +23,15 @@ import javax.inject.Inject
 import scala.concurrent.{ExecutionContext, Future}
 import uk.gov.hmrc.mongo.workitem.{WorkItem, ResultStatus, ProcessingStatus}
 import uk.gov.hmrc.customs.declaration.config.ServiceConfiguration
-import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionRequestEnvelope}
+import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionOutcome, TransmissionRequestEnvelope}
 import uk.gov.hmrc.customs.declaration.repo.TransmissionRequestRepo
 
 sealed trait ProcessingResult
 case object ProcessingSuccessful extends ProcessingResult
 case class ProcessingFailed(error: String) extends ProcessingResult
 case class ProcessingFailedDoNotRetry(error: String) extends ProcessingResult
+case class ProcessingSuccessfulNotificationFailed(error: String) extends ProcessingResult
+case class ProcessingFailedNotificationFailed(mdgError: String, notificationError: String) extends ProcessingResult
 
 trait QueueJob {
   def process(
@@ -103,6 +105,12 @@ class MongoBackedWorkItemService @Inject()(
           updateStatusForFailedDeliveryAttempt(ProcessingStatus.Failed, Some(nextRetryTime), error)
         case ProcessingFailedDoNotRetry(error) =>
           updateStatusForFailedDeliveryAttempt(ProcessingStatus.PermanentlyFailed, None, error)
+        case ProcessingSuccessfulNotificationFailed(error) =>
+          repository.setOutcome(workItem.id, TransmissionOutcome.Success)
+            .flatMap(_ => updateStatusForFailedDeliveryAttempt(ProcessingStatus.Failed, Some(nextRetryTime), error))
+        case ProcessingFailedNotificationFailed(mdgError, notificationError) =>
+          repository.setOutcome(workItem.id, TransmissionOutcome.Failure(mdgError))
+            .flatMap(_ => updateStatusForFailedDeliveryAttempt(ProcessingStatus.Failed, Some(nextRetryTime), notificationError))
       }
       .map(_ => ())
   }

@@ -25,7 +25,7 @@ import org.scalatest.wordspec.AnyWordSpecLike
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.test.Helpers.{await, defaultAwaitTimeout}
 import uk.gov.hmrc.customs.declaration.config.ServiceConfiguration
-import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionRequestEnvelope}
+import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionOutcome, TransmissionRequestEnvelope}
 import uk.gov.hmrc.customs.declaration.repo.TransmissionRequestRepo
 import uk.gov.hmrc.customs.declaration.services.queue.*
 import uk.gov.hmrc.mongo.workitem.{ProcessingStatus, WorkItem}
@@ -79,6 +79,9 @@ class MongoBackedWorkItemServiceSpec extends AnyWordSpecLike with Matchers with 
       when(mockRepo.markAs(any[ObjectId], any[ProcessingStatus], any[Option[Instant]])).thenReturn(Future.successful(true))
       when(mockRepo.updateWorkItemBodyDeliveryAttempts(any[ObjectId], any[TransmissionRequestEnvelope])).thenReturn(Future.successful(true))
     }
+
+    def stubOutcome(): Unit =
+      when(mockRepo.setOutcome(any[ObjectId], any[TransmissionOutcome])).thenReturn(Future.successful(true))
   }
 
   "MongoBackedWorkItemService.enqueue" should {
@@ -166,6 +169,46 @@ class MongoBackedWorkItemServiceSpec extends AnyWordSpecLike with Matchers with 
         verify(mockRepo).updateWorkItemBodyDeliveryAttempts(
           ameq(item.id),
           ameq(envelope.withFailedDeliveryAttempt(FailedDeliveryAttempt(now, "bad request")))
+        )
+        ()
+      }
+    }
+
+    "store Success outcome and retry when the success notification fails" in new SetUp {
+      val item = workItem()
+      outstanding(Some(item))
+      jobReturns(ProcessingSuccessfulNotificationFailed("Notification failed: timeout"))
+      stubOutcome()
+      stubFailureUpdates()
+
+      await(service.processOne()) shouldBe true
+
+      eventually {
+        verify(mockRepo).setOutcome(ameq(item.id), ameq(TransmissionOutcome.Success))
+        verify(mockRepo).markAs(ameq(item.id), ameq(ProcessingStatus.Failed), ameq(Some(now.plusMillis(1.minute.toMillis))))
+        verify(mockRepo).updateWorkItemBodyDeliveryAttempts(
+          ameq(item.id),
+          ameq(envelope.withFailedDeliveryAttempt(FailedDeliveryAttempt(now, "Notification failed: timeout")))
+        )
+        ()
+      }
+    }
+
+    "store Failure outcome and retry when the failure notification fails" in new SetUp {
+      val item = workItem()
+      outstanding(Some(item))
+      jobReturns(ProcessingFailedNotificationFailed("MDG returned 400", "Notification failed: timeout"))
+      stubOutcome()
+      stubFailureUpdates()
+
+      await(service.processOne()) shouldBe true
+
+      eventually {
+        verify(mockRepo).setOutcome(ameq(item.id), ameq(TransmissionOutcome.Failure("MDG returned 400")))
+        verify(mockRepo).markAs(ameq(item.id), ameq(ProcessingStatus.Failed), ameq(Some(now.plusMillis(1.minute.toMillis))))
+        verify(mockRepo).updateWorkItemBodyDeliveryAttempts(
+          ameq(item.id),
+          ameq(envelope.withFailedDeliveryAttempt(FailedDeliveryAttempt(now, "Notification failed: timeout")))
         )
         ()
       }

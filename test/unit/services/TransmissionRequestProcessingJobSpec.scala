@@ -23,9 +23,9 @@ import org.scalatest.wordspec.AnyWordSpecLike
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.test.Helpers.{await, defaultAwaitTimeout}
 import uk.gov.hmrc.customs.declaration.connectors.dec64.{MdgConnector, MdgRequestError, MdgRequestFatalError, MdgRequestResult, MdgRequestSuccessful}
-import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionRequest, TransmissionRequestEnvelope}
+import uk.gov.hmrc.customs.declaration.model.transmission.{FailedDeliveryAttempt, TransmissionOutcome, TransmissionRequest, TransmissionRequestEnvelope}
 import uk.gov.hmrc.customs.declaration.services.{CallbackSender, TransmissionRequestProcessingJob}
-import uk.gov.hmrc.customs.declaration.services.queue.{ProcessingFailed, ProcessingFailedDoNotRetry, ProcessingSuccessful}
+import uk.gov.hmrc.customs.declaration.services.queue.{ProcessingFailed, ProcessingFailedDoNotRetry, ProcessingFailedNotificationFailed, ProcessingSuccessful, ProcessingSuccessfulNotificationFailed}
 import uk.gov.hmrc.http.HeaderCarrier
 import util.ApiSubscriptionFieldsTestData.subscriptionFieldsId
 import util.TransmissionRequestTestData.TransmissionRequestOne
@@ -109,24 +109,45 @@ class TransmissionRequestProcessingJobSpec extends AnyWordSpecLike with Matchers
       verify(mockCallbackSender).sendFailedCallback(eqTo(envelope), eqTo("server error"))(using any[HeaderCarrier])
     }
 
-    "return ProcessingFailed when MDG accepts the request but the success notification fails" in new SetUp {
+    "return ProcessingSuccessfulNotificationFailed when MDG accepts the request but the success notification fails" in new SetUp {
       mdgReturns(MdgRequestSuccessful)
       successfulCallbackFails(RuntimeException("notification down"))
 
-      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailed("Notification failed: notification down"))
+      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingSuccessfulNotificationFailed("Notification failed: notification down"))
     }
 
-    "return ProcessingFailed when MDG returns a fatal error but the failure notification fails" in new SetUp {
+    "return ProcessingFailedNotificationFailed when MDG returns a fatal error but the failure notification fails" in new SetUp {
       mdgReturns(MdgRequestFatalError("bad request"))
       failedCallbackFails(RuntimeException("notification down"))
 
-      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailed("Notification failed: notification down"))
+      await(job.process(envelope, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailedNotificationFailed("bad request", "Notification failed: notification down"))
+    }
+
+    "skip MDG and retry the success notification when outcome is already Success" in new SetUp {
+      successfulCallbackSucceeds()
+      val envelopeWithOutcome = envelope.copy(outcome = Some(TransmissionOutcome.Success))
+
+      await(job.process(envelopeWithOutcome, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingSuccessful)
+      verifyNoInteractions(mockMdgConnector)
+      verify(mockCallbackSender).sendSuccessfulCallback(eqTo(envelopeWithOutcome))(using any[HeaderCarrier])
+    }
+
+    "skip MDG and retry the failure notification when outcome is already Failure" in new SetUp {
+      failedCallbackSucceeds()
+      val envelopeWithOutcome = envelope.copy(outcome = Some(TransmissionOutcome.Failure("mdg error")))
+
+      await(job.process(envelopeWithOutcome, nextRetryTime = now, timeToGiveUp = inFuture)).shouldBe(ProcessingFailedDoNotRetry("mdg error"))
+      verifyNoInteractions(mockMdgConnector)
+      verify(mockCallbackSender).sendFailedCallback(eqTo(envelopeWithOutcome), eqTo("mdg error"))(using any[HeaderCarrier])
     }
 
     "return ProcessingFailedDoNotRetry without calling MDG when the delivery window has already expired" in new SetUp {
+      failedCallbackSucceeds()
+
       await(job.process(envelope, nextRetryTime = now.plusSeconds(60), timeToGiveUp = inPast))
         .shouldBe(ProcessingFailedDoNotRetry(s"Delivery window expired at [$inPast]"))
-      verifyNoInteractions(mockMdgConnector, mockCallbackSender)
+      verifyNoInteractions(mockMdgConnector)
+      verify(mockCallbackSender).sendFailedCallback(eqTo(envelope), eqTo(s"Delivery window expired at [$inPast]"))(using any[HeaderCarrier])
     }
   }
 }

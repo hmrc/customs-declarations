@@ -204,5 +204,13 @@ class TransmissionRequestRepoSpec extends AnyWordSpec
       repository.pushNewIfAbsent(minimal).futureValue
       repository.findByFileReference(FileReferenceOne.toString).futureValue.value.item shouldBe minimal
     }
+
+    "clear all items from the queue and return true" in {
+      repository.pushNewIfAbsent(RequestOne).futureValue shouldBe true
+      repository.pushNewIfAbsent(RequestTwo).futureValue shouldBe true
+
+      repository.clearRequestQueue().futureValue shouldBe true
+      repository.count(ProcessingStatus.ToDo).futureValue shouldBe 0
+    }
   }
 }

@@ -22,10 +22,10 @@ import play.mvc.Http.Status.FORBIDDEN
 import uk.gov.hmrc.customs.declaration.controllers.actionbuilders.PayloadValidationAction
 import uk.gov.hmrc.customs.declaration.controllers.{ErrorResponse, HttpStatusCodeShortDescriptions, ResponseContents}
 import uk.gov.hmrc.customs.declaration.logging.DeclarationsLogger
-import uk.gov.hmrc.customs.declaration.model._
-import uk.gov.hmrc.customs.declaration.model.actionbuilders.ActionBuilderModelHelper._
-import uk.gov.hmrc.customs.declaration.model.actionbuilders._
-import uk.gov.hmrc.customs.declaration.model.upscan.{BatchId, DocumentType}
+import uk.gov.hmrc.customs.declaration.model.*
+import uk.gov.hmrc.customs.declaration.model.actionbuilders.ActionBuilderModelHelper.*
+import uk.gov.hmrc.customs.declaration.model.actionbuilders.*
+import uk.gov.hmrc.customs.declaration.model.upscan.{BatchId, DocumentType, FileUploadJourneyId}
 import uk.gov.hmrc.customs.declaration.services.{DeclarationsConfigService, FileUploadXmlValidationService}
 
 import java.util.UUID
@@ -51,7 +51,7 @@ class FileUploadPayloadValidationComposedAction @Inject()(val fileUploadPayloadV
   private val declarationIdLabel = "DeclarationID"
   private val documentTypeLabel = "DocumentType"
   private val fileGroupSizeLabel = "FileGroupSize"
-  private val batchIdLabel = "BatchID"
+  private val fileUploadJourneyIdLabel = "FileUploadJourneyId"
   private val fileSequenceNoLabel = "FileSequenceNo"
   private val filesLabel = "Files"
   private val fileLabel = "File"
@@ -85,10 +85,10 @@ class FileUploadPayloadValidationComposedAction @Inject()(val fileUploadPayloadV
             val declarationId = DeclarationId((xml \ declarationIdLabel).text)
             val fileGroupSize = FileGroupSize((xml \ fileGroupSizeLabel).text.trim.toInt)
 
-            // if batch id is present it means request is coming from cds-file-upload-frontend
-            val maybeBatchId: Option[BatchId] =
-              (xml \ batchIdLabel).headOption
-                .map(node => BatchId(UUID.fromString(node.text.trim)))
+            // if fileUploadJourneyId is present it means request is coming from cds-file-upload-frontend
+            val maybeFileUploadJourneyId: Option[FileUploadJourneyId] =
+              (xml \ fileUploadJourneyIdLabel).headOption
+                .map(node => FileUploadJourneyId(UUID.fromString(node.text.trim)))
 
             val files: Seq[FileUploadFile] = (xml \ filesLabel \ "_").collect {
               case file =>
@@ -103,7 +103,7 @@ class FileUploadPayloadValidationComposedAction @Inject()(val fileUploadPayloadV
               declarationId,
               fileGroupSize,
               files.sortWith(_.fileSequenceNo.value < _.fileSequenceNo.value),
-              maybeBatchId)
+              maybeFileUploadJourneyId)
 
             additionalValidation(fileUpload) match {
               case Right(_) =>

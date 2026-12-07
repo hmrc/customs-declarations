@@ -18,14 +18,14 @@ package uk.gov.hmrc.customs.declaration.repo
 
 import com.google.inject.ImplementedBy
 import com.mongodb.client.model.Indexes.{ascending, descending}
-import org.mongodb.scala._
-import org.mongodb.scala.model.Filters._
-import org.mongodb.scala.model.Updates._
+import org.mongodb.scala.*
+import org.mongodb.scala.model.Filters.*
+import org.mongodb.scala.model.Updates.*
 import org.mongodb.scala.model.{FindOneAndUpdateOptions, IndexModel, IndexOptions, ReturnDocument}
 import uk.gov.hmrc.customs.declaration.logging.DeclarationsLogger
 import uk.gov.hmrc.customs.declaration.model.SubscriptionFieldsId
 import uk.gov.hmrc.customs.declaration.model.actionbuilders.HasConversationId
-import uk.gov.hmrc.customs.declaration.model.upscan.{BatchFile, BatchId, CallbackFields, FileReference, FileUploadMetadata}
+import uk.gov.hmrc.customs.declaration.model.upscan.{BatchFile, BatchId, CallbackFields, FileReference, FileUploadJourneyId, FileUploadMetadata}
 import uk.gov.hmrc.customs.declaration.services.DeclarationsConfigService
 import uk.gov.hmrc.mongo.MongoComponent
 import uk.gov.hmrc.mongo.play.json.Codecs
@@ -48,15 +48,15 @@ trait FileUploadMetadataRepo {
 
   def update(csId: SubscriptionFieldsId, reference: FileReference, callbackFields: CallbackFields)(implicit r: HasConversationId): Future[Option[FileUploadMetadata]]
 
-  def addFiles(batchId: BatchId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using r: HasConversationId): Future[Option[FileUploadMetadata]]
+  def addFiles(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using r: HasConversationId): Future[Option[FileUploadMetadata]]
 
-  def updateFiles(batchId: BatchId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using r: HasConversationId): Future[Option[FileUploadMetadata]]
+  def updateFiles(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using r: HasConversationId): Future[Option[FileUploadMetadata]]
 
-  def fetchByBatchId(batchId: BatchId, csId: SubscriptionFieldsId)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
+  def fetchByFileUploadJourneyId(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
 
-  def claimForCompletion(batchId: BatchId, csId: SubscriptionFieldsId, at: Instant)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
+  def claimForCompletion(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, at: Instant)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
 
-  def markTransmitted(batchId: BatchId, csId: SubscriptionFieldsId, at: Instant)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
+  def markTransmitted(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, at: Instant)(using r: HasConversationId): Future[Option[FileUploadMetadata]]
 
   def deleteAll(): Future[Unit]
 }
@@ -128,41 +128,41 @@ class FileUploadMetadataMongoRepo @Inject()(mongoComponent: MongoComponent,
       .toFutureOption()
   }
 
-  private def batchSelector(batchId: BatchId, csId: SubscriptionFieldsId) =
-    and(equal("batchId", batchId.toString), equal("csId", csId.toString))
+  private def batchSelector(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId) =
+    and(equal("fileUploadJourneyId", fileUploadJourneyId.toString), equal("csId", csId.toString))
 
-  override def addFiles(batchId: BatchId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using HasConversationId): Future[Option[FileUploadMetadata]] =
+  override def addFiles(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using HasConversationId): Future[Option[FileUploadMetadata]] =
     collection.findOneAndUpdate(
-      batchSelector(batchId, csId),
+      batchSelector(fileUploadJourneyId, csId),
       pushEach("files", files.map(Codecs.toBson(_)) *),
       FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
     ).toFutureOption()
 
-  override def updateFiles(batchId: BatchId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using HasConversationId): Future[Option[FileUploadMetadata]] =
+  override def updateFiles(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, files: Seq[BatchFile])(using HasConversationId): Future[Option[FileUploadMetadata]] =
     collection.findOneAndUpdate(
-      batchSelector(batchId, csId),
+      batchSelector(fileUploadJourneyId, csId),
       set("files", Codecs.toBson(files)),
       FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
     ).toFutureOption()
 
-  override def fetchByBatchId(batchId: BatchId, csId: SubscriptionFieldsId)(using HasConversationId): Future[Option[FileUploadMetadata]] =
-    collection.find(batchSelector(batchId, csId)).toFuture().map(_.headOption)
+  override def fetchByFileUploadJourneyId(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId)(using HasConversationId): Future[Option[FileUploadMetadata]] =
+    collection.find(batchSelector(fileUploadJourneyId, csId)).toFuture().map(_.headOption)
 
-  override def claimForCompletion(batchId: BatchId, csId: SubscriptionFieldsId, at: Instant)(using HasConversationId): Future[Option[FileUploadMetadata]] = {
+  override def claimForCompletion(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, at: Instant)(using HasConversationId): Future[Option[FileUploadMetadata]] = {
     import FileUploadMetadata.dateTimeJF
 
     collection.findOneAndUpdate(
-      and(batchSelector(batchId, csId), exists("completedAt", false)),
+      and(batchSelector(fileUploadJourneyId, csId), exists("completedAt", false)),
       set("completedAt", Codecs.toBson(at)),
       FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
     ).toFutureOption()
   }
 
-  override def markTransmitted(batchId: BatchId, csId: SubscriptionFieldsId, at: Instant)(using HasConversationId): Future[Option[FileUploadMetadata]] = {
+  override def markTransmitted(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, at: Instant)(using HasConversationId): Future[Option[FileUploadMetadata]] = {
     import FileUploadMetadata.dateTimeJF
 
     collection.findOneAndUpdate(
-      batchSelector(batchId, csId),
+      batchSelector(fileUploadJourneyId, csId),
       set("transmittedAt", Codecs.toBson(at)),
       FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
     ).toFutureOption()

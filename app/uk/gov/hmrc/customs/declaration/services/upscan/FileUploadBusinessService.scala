@@ -24,7 +24,7 @@ import uk.gov.hmrc.customs.declaration.logging.DeclarationsLogger
 import uk.gov.hmrc.customs.declaration.model.*
 import uk.gov.hmrc.customs.declaration.model.actionbuilders.ActionBuilderModelHelper.*
 import uk.gov.hmrc.customs.declaration.model.actionbuilders.{FileUploadFile, ValidatedFileUploadPayloadRequest}
-import uk.gov.hmrc.customs.declaration.model.upscan.{BatchFile, BatchId, FileReference, FileUploadMetadata}
+import uk.gov.hmrc.customs.declaration.model.upscan.{BatchFile, BatchId, FileReference, FileUploadJourneyId, FileUploadMetadata}
 import uk.gov.hmrc.customs.declaration.repo.FileUploadMetadataRepo
 import uk.gov.hmrc.customs.declaration.services.{DateTimeService, DeclarationsConfigService, UuidService}
 import uk.gov.hmrc.http.HeaderCarrier
@@ -99,24 +99,25 @@ class FileUploadBusinessService @Inject()(upscanInitiateConnector: UpscanInitiat
         request.fileUploadRequest.files(index).fileSequenceNo, 1, request.fileUploadRequest.files(index).maybeDocumentType)
     }
 
-    request.fileUploadRequest.maybeBatchId match {
+    request.fileUploadRequest.maybeFileUploadJourneyId match {
       case None =>
         // same as usual: path not deferred
         fileUploadMetadataRepo.create(metadata(batchFiles, sfId, BatchId(uuidService.uuid()), deferred = false))
-      case Some(batchId) =>
-        // if it doesn't exist -> create else 
-        fileUploadMetadataRepo.fetchByBatchId(batchId, sfId).flatMap {
+      case Some(fileUploadJourneyId) =>
+        fileUploadMetadataRepo.fetchByFileUploadJourneyId(fileUploadJourneyId, sfId).flatMap {
           case None =>
-            fileUploadMetadataRepo.create(metadata(batchFiles, sfId, batchId, deferred = true))
+            fileUploadMetadataRepo.create(metadata(batchFiles, sfId, BatchId(uuidService.uuid()), 
+              Some(fileUploadJourneyId), deferred = true))
           case Some(md) if md.transmittedAt.isDefined =>
-            throw new IllegalStateException(s"Already transmitted files exist for batchId $batchId")
+            throw new IllegalStateException(s"Already transmitted files exist for fileUploadJourneyId $fileUploadJourneyId")
           case Some(md) =>
-            fileUploadMetadataRepo.addFiles(batchId, sfId, batchFiles).map(_.isDefined)
+            fileUploadMetadataRepo.addFiles(fileUploadJourneyId, sfId, batchFiles).map(_.isDefined)
         }
     }
   }
 
-  private def metadata[A](batchFiles: Seq[BatchFile], sfId: SubscriptionFieldsId, batchId: BatchId, deferred: Boolean)
+  private def metadata[A](batchFiles: Seq[BatchFile], sfId: SubscriptionFieldsId, batchId: BatchId,
+                          fileUploadJourneyId: Option[FileUploadJourneyId] = None, deferred: Boolean)
                          (using request: ValidatedFileUploadPayloadRequest[A]): FileUploadMetadata =
     FileUploadMetadata(
       request.fileUploadRequest.declarationId,
@@ -126,6 +127,7 @@ class FileUploadBusinessService @Inject()(upscanInitiateConnector: UpscanInitiat
       request.fileUploadRequest.fileGroupSize.value,
       dateTimeService.nowUtc(),
       batchFiles,
+      fileUploadJourneyId,
       deferred = deferred)
 
   private def serialize(payloads: Seq[UpscanInitiateResponsePayload]): NodeSeq = {

@@ -20,7 +20,7 @@ import play.api.mvc.*
 import uk.gov.hmrc.customs.declaration.connectors.ApiSubscriptionFieldsConnector
 import uk.gov.hmrc.customs.declaration.controllers.Common
 import uk.gov.hmrc.customs.declaration.controllers.actionbuilders.{AuthActionEoriHeader, ConversationIdAction}
-import uk.gov.hmrc.customs.declaration.model.upscan.{BatchId, FileReference}
+import uk.gov.hmrc.customs.declaration.model.upscan.{BatchId, FileReference, FileUploadJourneyId}
 import uk.gov.hmrc.customs.declaration.model.*
 import uk.gov.hmrc.customs.declaration.services.upscan.*
 import uk.gov.hmrc.play.bootstrap.backend.controller.BackendController
@@ -50,7 +50,7 @@ class FileUploadCompleteController @Inject()(val common: Common,
     ).async(parse.xml) { implicit request =>
 
     val xml = request.body
-    val batchId = BatchId(UUID.fromString((xml \ "BatchID").text.trim))
+    val fileUploadJourneyId = FileUploadJourneyId(UUID.fromString((xml \ "FileUploadJourneyId").text.trim))
     val references = (xml \ "Files" \ "File" \ "Reference").map(node => FileReference(UUID.fromString(node.text.trim)))
     val authorisedEori = extractEori(request.authorisedAs)
     val logger = common.logger
@@ -58,7 +58,7 @@ class FileUploadCompleteController @Inject()(val common: Common,
     apiSubFieldsConnector
       .getSubscriptionFields(ApiSubscriptionKey(request.clientId, apiContextEncoded, request.requestedApiVersion))
       .flatMap { response =>
-        batchCompletionService.complete(batchId, SubscriptionFieldsId(response.fieldsId), authorisedEori, references)
+        batchCompletionService.complete(fileUploadJourneyId, SubscriptionFieldsId(response.fieldsId), authorisedEori, references)
           .map{
             case BatchNotFound => NotFound
             case AlreadyCompleted | CompletionInProgress => NoContent

@@ -6,8 +6,8 @@ object AppDependencies {
 
   val playSuffix = "-play-30"
 
-  val bootstrapVersion = "10.9.0"
-  val hmrcMongoVersion = "2.14.0"
+  val bootstrapVersion = "10.10.0"
+  val hmrcMongoVersion = "2.15.0"
   val scalamockVersion = "7.4.0"
 
   val bootstrapBackendPlay30        = "uk.gov.hmrc"        %% s"bootstrap-backend$playSuffix" % bootstrapVersion

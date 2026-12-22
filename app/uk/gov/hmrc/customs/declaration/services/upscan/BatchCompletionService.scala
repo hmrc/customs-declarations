@@ -38,16 +38,16 @@ class BatchCompletionService @Inject()(fileUploadMetadataRepo: FileUploadMetadat
                                        fileTransmissionRequestBuilder: FileTransmissionRequestBuilder,
                                        dateTimeService: DateTimeService)(using ExecutionContext) {
 
-  def complete(fileUploadJourneyId: FileUploadJourneyId, csId: SubscriptionFieldsId, eori: Option[Eori], references: Seq[FileReference])
+  def complete(batchId: BatchId, csId: SubscriptionFieldsId, eori: Option[Eori], references: Seq[FileReference])
               (using HeaderCarrier, HasConversationId): Future[CompletionResult] = {
 
-    fileUploadMetadataRepo.fetchByFileUploadJourneyId(fileUploadJourneyId, csId).flatMap {
+    fileUploadMetadataRepo.fetchByBatchId(batchId, csId).flatMap {
       case None => Future.successful(BatchNotFound)
       case Some(md) if md.completedAt.isDefined =>
         val status = md.transmittedAt.map(_ => AlreadyCompleted).getOrElse(CompletionInProgress)
         Future.successful(status)
       case Some(md) =>
-        fileUploadMetadataRepo.claimForCompletion(fileUploadJourneyId, csId, Instant.now()).flatMap {
+        fileUploadMetadataRepo.claimForCompletion(batchId, csId, Instant.now()).flatMap {
           case None =>
             Future.successful(BatchNotFound)
           case Some(metadata) =>
@@ -62,9 +62,9 @@ class BatchCompletionService @Inject()(fileUploadMetadataRepo: FileUploadMetadat
             //This accomplishes same as previous cb FileUploadUpscanNotificationBusinessService.persistAndCallFileTransmission
             //We do them all at once at the end, whenever cds-file-upload-frontend sends a POST to /file-upload/complete
             for {
-              _ <- fileUploadMetadataRepo.updateFiles(fileUploadJourneyId, csId, filesForCompletion) //updating db with removed files
+              _ <- fileUploadMetadataRepo.updateFiles(batchId, csId, filesForCompletion) //updating db with removed files
               _ <- fileTransmissionRequests.traverse_(fileTransmissionConnector.send)
-              _ <- fileUploadMetadataRepo.markTransmitted(fileUploadJourneyId, csId, dateTimeService.nowUtc())
+              _ <- fileUploadMetadataRepo.markTransmitted(metadata.batchId, metadata.csId, dateTimeService.nowUtc())
             } yield Completed(fileCount)
         }
     }

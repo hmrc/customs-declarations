@@ -46,14 +46,6 @@ object BatchId {
   given reader: Reads[BatchId] = Reads.of[UUID].map(new BatchId(_))
 }
 
-case class FileUploadJourneyId(value: UUID) extends AnyVal{
-  override def toString: String = value.toString
-}
-object FileUploadJourneyId {
-  given writer: Writes[FileUploadJourneyId] = Writes[FileUploadJourneyId] { x => JsString(x.value.toString) }
-  given reader: Reads[FileUploadJourneyId] = Reads.of[UUID].map(new FileUploadJourneyId(_))
-}
-
 case class DocumentType(value: String) extends AnyVal{
   override def toString: String = value.toString
 }
@@ -111,7 +103,6 @@ case class FileUploadMetadata(
   fileCount: Int,
   createdAt: Instant,
   files: Seq[BatchFile],
-  fileUploadJourneyId: Option[FileUploadJourneyId] = None, // if fileUploadJourneyId is present, then file-uploads are from cds-file-upload-frontend
   deferred: Boolean = false,
   completedAt: Option[Instant] = None,
   transmittedAt: Option[Instant] = None

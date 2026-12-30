@@ -48,7 +48,7 @@ class TransmissionRequestRepoSpec extends AnyWordSpec
   with IntegrationPatience
   with DefaultPlayMongoRepositorySupport[WorkItem[TransmissionRequestEnvelope]] {
 
-  private val fixedNow = Instant.parse("2026-01-01T10:00:00Z")
+  private val fixedNow = Instant.now().truncatedTo(ChronoUnit.MILLIS)
 
   private val mockConfigService = mock[DeclarationsConfigService]
   private val mockDateTimeService = mock[DateTimeService]

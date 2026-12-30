@@ -40,6 +40,8 @@ import util.MockitoPassByNameHelper.PassByNameVerifier
 import util.TestData.*
 
 import java.net.URL
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import scala.concurrent.ExecutionContext
 import scala.reflect.ClassTag
 
@@ -59,6 +61,11 @@ class FileUploadMetadataRepoSpec extends AnyWordSpecLike
   implicit val implicitVHR: ValidatedHeadersRequest[AnyContentAsXml] = TestValidatedHeadersRequest
   when(mockConfigService.fileUploadConfig).thenReturn(mockFileUploadConfig)
   when(mockFileUploadConfig.ttlInSeconds).thenReturn(10000)
+
+  private val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+  private val FileMetadataWithFileOne = util.TestData.FileMetadataWithFileOne.copy(createdAt = now)
+  private val FileMetadataWithFileTwo = util.TestData.FileMetadataWithFileTwo.copy(createdAt = now)
+  private val FileMetadataWithFilesOneAndThree = util.TestData.FileMetadataWithFilesOneAndThree.copy(createdAt = now)
 
   override val repository: FileUploadMetadataMongoRepo = new FileUploadMetadataMongoRepo(mongoComponent, mockConfigService, mockLogger)
 
@@ -98,7 +105,7 @@ class FileUploadMetadataRepoSpec extends AnyWordSpecLike
       val findResult = await(repository.collection.find(selector(BatchFileOne.reference.toString)).toFuture()).head
 
       findResult shouldBe FileMetadataWithFileOne
-      logVerifier(mockLogger, "debug", "saving fileUploadMetadata: FileUploadMetadata(1,123,327d9145-4965-4d28-a2c5-39dedee50334,48400000-8cf0-11bd-b23e-10b96e4ef001,1,2018-04-24T09:30:00Z,List(BatchFile(31400000-8ce0-11bd-b23e-10b96e4ef00f,Some(CallbackFields(name1,application/xml,checksum1,2018-04-24T09:30:00Z,https://outbound.a.com)),https://a.b.com,1,1,Some(Document Type 1))))")
+      logVerifier(mockLogger, "debug", s"saving fileUploadMetadata: $FileMetadataWithFileOne")
     }
 
     "successfully save when create is called multiple times" in {
@@ -185,7 +192,7 @@ class FileUploadMetadataRepoSpec extends AnyWordSpecLike
         val maybeFoundRecordTwo = await(repository.fetch(BatchFileTwo.reference))
 
         maybeFoundRecordTwo shouldBe Some(FileMetadataWithFileTwo)
-        logVerifier(mockLogger, "debug", "deleting fileUploadMetadata: FileUploadMetadata(1,123,327d9145-4965-4d28-a2c5-39dedee50334,48400000-8cf0-11bd-b23e-10b96e4ef001,1,2018-04-24T09:30:00Z,List(BatchFile(31400000-8ce0-11bd-b23e-10b96e4ef00f,Some(CallbackFields(name1,application/xml,checksum1,2018-04-24T09:30:00Z,https://outbound.a.com)),https://a.b.com,1,1,Some(Document Type 1))))")
+        logVerifier(mockLogger, "debug", s"deleting fileUploadMetadata: $FileMetadataWithFileOne")
       }
     }
 
